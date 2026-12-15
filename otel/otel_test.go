@@ -2,9 +2,11 @@ package otel
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -483,4 +485,21 @@ func hasLabel(m *dto.Metric, name, value string) bool {
 		}
 	}
 	return false
+}
+
+func TestOptionsFormatRedactsHeaders(t *testing.T) {
+	o := &Options{ExporterOtlp: ExporterOtlp{
+		Endpoint: "localhost:4317",
+		Headers:  map[string]string{"Authorization": "Bearer secret-token"},
+	}}
+
+	for _, format := range []string{"%v", "%+v"} {
+		out := fmt.Sprintf(format, o)
+		if strings.Contains(out, "secret-token") {
+			t.Errorf("%s output leaks header value: %s", format, out)
+		}
+	}
+	if out := fmt.Sprintf("%+v", o); !strings.Contains(out, "Authorization=<redacted>") {
+		t.Errorf("expected redacted header name in output: %s", out)
+	}
 }

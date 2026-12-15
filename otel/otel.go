@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"time"
 
@@ -83,6 +84,16 @@ type ExporterOtlp struct {
 	Protocol string            `yaml:"protocol"`
 	Endpoint string            `yaml:"endpoint"`
 	Headers  map[string]string `yaml:"headers"`
+}
+
+// String implements [fmt.Stringer] and masks header values, which may contain credentials.
+func (e ExporterOtlp) String() string {
+	names := make([]string, 0, len(e.Headers))
+	for name := range e.Headers {
+		names = append(names, name+"=<redacted>")
+	}
+	slices.Sort(names)
+	return fmt.Sprintf("{Protocol:%s Endpoint:%s Headers:%v}", e.Protocol, e.Endpoint, names)
 }
 
 type BatchSpanProcessor struct {

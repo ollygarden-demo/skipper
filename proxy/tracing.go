@@ -1,9 +1,11 @@
 package proxy
 
 import (
+	"net/url"
 	"time"
 
 	ot "github.com/opentracing/opentracing-go"
+	otBridge "go.opentelemetry.io/otel/bridge/opentracing"
 
 	"github.com/zalando/skipper/net"
 	"github.com/zalando/skipper/tracing"
@@ -54,6 +56,15 @@ const (
 	ClientTraceGotFirstByte   = net.ClientTraceGotFirstByte
 	ClientTraceHTTPRoundTrip  = "http_roundtrip"
 )
+
+var otelTagNames = map[string]string{
+	HTTPHostTag:       "server.address",
+	HTTPMethodTag:     "http.request.method",
+	HTTPPathTag:       "url.path",
+	HTTPRemoteIPTag:   "client.address",
+	HTTPStatusCodeTag: "http.response.status_code",
+	HTTPUrlTag:        "url.full",
+}
 
 type proxyTracing struct {
 	tracer                   ot.Tracer
@@ -131,6 +142,10 @@ func (pt *proxyTracing) setTag(span ot.Span, key string, value any) *proxyTracin
 	}
 
 	if !pt.excludeTags[key] {
+		if _, ok := pt.tracer.(*otBridge.BridgeTracer); ok {
+			key, value = otelTag(key, value)
+		}
+
 		if s, ok := value.(string); ok {
 			span.SetTag(key, ensureUTF8(s))
 		} else {
@@ -139,6 +154,27 @@ func (pt *proxyTracing) setTag(span ot.Span, key string, value any) *proxyTracin
 	}
 
 	return pt
+}
+
+func otelTag(key string, value any) (string, any) {
+	name, ok := otelTagNames[key]
+	if !ok {
+		return key, value
+	}
+
+	switch v := value.(type) {
+	case uint16:
+		return name, int(v)
+	case string:
+		if key == HTTPUrlTag {
+			if u, err := url.Parse(v); err == nil {
+				u.User = nil
+				return name, u.String()
+			}
+		}
+	}
+
+	return name, value
 }
 
 func (pt *proxyTracing) logStreamEvent(span ot.Span, eventName, eventValue string) {
