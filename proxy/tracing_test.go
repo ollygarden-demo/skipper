@@ -21,9 +21,11 @@ import (
 	"github.com/zalando/skipper/tracing/tracingtest"
 	ottrace "go.opentelemetry.io/contrib/propagators/ot"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
 	otBridge "go.opentelemetry.io/otel/bridge/opentracing"
 	"go.opentelemetry.io/otel/propagation"
 	oteltracesdk "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	oteltrace "go.opentelemetry.io/otel/trace"
 
 	"github.com/stretchr/testify/assert"
@@ -1287,6 +1289,54 @@ func (f *captureNativeOTelSpanID) Response(ctx filters.FilterContext) {
 	if id, ok := ctx.StateBag()["native-otel-span-id"].(string); ok {
 		ctx.Response().Header.Set("X-Native-Otel-Span-Id", id)
 	}
+}
+
+func TestOTelSemconvTags(t *testing.T) {
+	exporter := tracetest.NewInMemoryExporter()
+	otelTracerProvider := oteltracesdk.NewTracerProvider(oteltracesdk.WithSyncer(exporter))
+	defer otelTracerProvider.Shutdown(stdcontext.Background())
+	bridgeTracer, _ := otBridge.NewTracerPair(otelTracerProvider.Tracer("test"))
+
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer backend.Close()
+
+	doc := fmt.Sprintf(`matched: * -> "%s";`, backend.URL)
+	tp, err := newTestProxyWithParams(doc, Params{
+		OpenTracing: &OpenTracingParams{Tracer: bridgeTracer},
+	})
+	require.NoError(t, err)
+	defer tp.close()
+
+	ps := httptest.NewServer(tp.proxy)
+	defer ps.Close()
+
+	rsp, err := ps.Client().Get(ps.URL + "/hello")
+	require.NoError(t, err)
+	defer rsp.Body.Close()
+	io.Copy(io.Discard, rsp.Body)
+
+	attrs := map[string]attribute.Value{}
+	for _, s := range exporter.GetSpans() {
+		for _, kv := range s.Attributes {
+			attrs[string(kv.Key)] = kv.Value
+		}
+	}
+
+	assert.Equal(t, "GET", attrs["http.request.method"].AsString())
+	assert.Equal(t, int64(200), attrs["http.response.status_code"].AsInt64())
+	assert.Equal(t, "/hello", attrs["url.path"].AsString())
+	assert.Equal(t, backend.URL+"/hello", attrs["url.full"].AsString())
+	assert.NotEmpty(t, attrs["client.address"].AsString())
+	assert.NotEmpty(t, attrs["server.address"].AsString())
+	for _, k := range []string{HTTPMethodTag, HTTPStatusCodeTag, HTTPUrlTag, HTTPPathTag, HTTPHostTag, HTTPRemoteIPTag} {
+		assert.NotContains(t, attrs, k)
+	}
+}
+
+func TestOTelTagStripsUserInfo(t *testing.T) {
+	key, value := otelTag(HTTPUrlTag, "http://user:secret@example.org:8080/path")
+	assert.Equal(t, "url.full", key)
+	assert.Equal(t, "http://example.org:8080/path", value)
 }
 
 func findSpanByRouteID(tracer *tracingtest.MockTracer, routeID string) (*tracingtest.MockSpan, bool) {
