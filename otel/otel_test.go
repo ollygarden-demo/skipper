@@ -2,9 +2,11 @@ package otel
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -483,4 +485,33 @@ func hasLabel(m *dto.Metric, name, value string) bool {
 		}
 	}
 	return false
+}
+
+func TestOptionsFormattingRedactsOtlpHeaders(t *testing.T) {
+	const secret = "Bearer s3cr3t-api-key"
+
+	o := &Options{
+		TracesExporter: "otlp",
+		ExporterOtlp: ExporterOtlp{
+			Protocol: "grpc",
+			Endpoint: "https://collector.example.com",
+			Headers:  map[string]string{"Authorization": secret},
+		},
+	}
+
+	for _, format := range []string{"%v", "%+v", "%#v", "%s"} {
+		for _, v := range []any{o, *o, o.ExporterOtlp} {
+			out := fmt.Sprintf(format, v)
+			if strings.Contains(out, secret) {
+				t.Errorf("fmt.Sprintf(%q, %T) leaks header value: %s", format, v, out)
+			}
+			if !strings.Contains(out, "Authorization") {
+				t.Errorf("fmt.Sprintf(%q, %T) should keep header name: %s", format, v, out)
+			}
+		}
+	}
+
+	if o.ExporterOtlp.Headers["Authorization"] != secret {
+		t.Error("formatting must not modify the configured headers")
+	}
 }
