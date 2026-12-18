@@ -85,6 +85,28 @@ type ExporterOtlp struct {
 	Headers  map[string]string `yaml:"headers"`
 }
 
+// String implements [fmt.Stringer] and masks header values, which
+// typically hold credentials such as Authorization or API keys.
+func (e ExporterOtlp) String() string {
+	return fmt.Sprintf("{Protocol:%s Endpoint:%s Headers:%v}", e.Protocol, e.Endpoint, e.redactedHeaders())
+}
+
+// GoString implements [fmt.GoStringer] so that %#v also masks header values.
+func (e ExporterOtlp) GoString() string {
+	return fmt.Sprintf("otel.ExporterOtlp{Protocol:%q, Endpoint:%q, Headers:%#v}", e.Protocol, e.Endpoint, e.redactedHeaders())
+}
+
+func (e ExporterOtlp) redactedHeaders() map[string]string {
+	if e.Headers == nil {
+		return nil
+	}
+	redacted := make(map[string]string, len(e.Headers))
+	for k := range e.Headers {
+		redacted[k] = "<redacted>"
+	}
+	return redacted
+}
+
 type BatchSpanProcessor struct {
 	ScheduleDelay      time.Duration `yaml:"scheduleDelay"`
 	ExportTimeout      time.Duration `yaml:"exportTimeout"`
